@@ -45,11 +45,15 @@ def root():
 def get_rooms():
     return [apartments, house, studio]
 
+def do_something():
+    print('Random dtuff')
+    print('do something')
 
 @app.get('/rooms/{room_id}', status_code=status.HTTP_200_OK)
 def get_room(room_id: int):
     for room in [apartments, house, studio]:
         if room['id'] == room_id:
+            do_something()
             return room
 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found")
