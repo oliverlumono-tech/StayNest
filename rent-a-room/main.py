@@ -1,60 +1,155 @@
-from fastapi import FastAPI, status, HTTPException
+from typing import Annotated, Literal
+
+from fastapi import Cookie, FastAPI, Header, HTTPException, Query, Response, status
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+openapi_tags = [
+    {
+        "name": "rooms",
+        "description": "Operations with  **rooms** (a 4-well _space_ that can be slept in)",
+    },
+]
 
 app = FastAPI(
-    title ="Rent a Room", 
-    description="Book your ideal room with ease", 
+    title="Rent a Room",
+    description="Book your ideal room with ease",
     version="1.0.0",
-    contact={
-        "name": "Boris Enterprises LTD",
-        "email": "boris@example.com"
-    }
+    contact={"name": "Boris Enterprises LTD", "email": "boris@example.com"},
+    openapi_tags=openapi_tags,
 )
-app.mount('/assets', StaticFiles(directory='assets'), name='assets')
+app.mount("/assets", StaticFiles(directory="assets"), name="assets")
 
 apartments = {
-        'id': 1,
-        'name': 'Sunny 2-bedroom apartment',
-        'price_per_night': 200,
-        'bedrooms': 2,
-        'bathrooms': 1.5
-    }
+    "id": 1,
+    "name": "Sunny 2-bedroom apartment",
+    "price_per_night": 200,
+    "bedrooms": 2,
+    "bathrooms": 1.5,
+}
 
 house = {
-        'id': 2,
-        'name': 'Cozy 3-bedroom house',
-        'price_per_night': 300,
-        'bedrooms': 3,
-        'bathrooms': 2.5
-    }
+    "id": 2,
+    "name": "Cozy 3-bedroom house",
+    "price_per_night": 300,
+    "bedrooms": 3,
+    "bathrooms": 2.5,
+}
 
 studio = {
-        'id': 3,
-        'name': 'Modern studio near museum',
-        'price_per_night': 150,
-        'bedrooms': 1,
-        'bathrooms': 1
-    }
+    "id": 3,
+    "name": "Modern studio near museum",
+    "price_per_night": 150,
+    "bedrooms": 1,
+    "bathrooms": 1,
+}
+
+
+class AppCookies(BaseModel):
+    theme: Literal["light", "dark"] = "dark"
+    language: Literal["en", "es", "fr"] = "en"
+
+
+class AppHeaders(BaseModel):
+    user_agent: str | None
+
+
+class RoomQueryParams(BaseModel):
+    max_price: int | None = Field(
+        default=None,
+        ge=10,
+        le=10_000,
+        examples=[100, 200, 10_000],
+    )
+
+    search: Annotated[str, StringConstraints(to_lower=True)] = Field(
+        default=None,
+        min_length=3,
+        max_length=10,
+        title="Search Query",
+        description="Provide a keyword to look for within the room's title",
+        examples=["sunny", "bedroom", "house"],
+    )
+
+    @field_validator("search")
+    @classmethod
+    def fail_if_funny(cls, search: str) -> str:
+        if "lol" in search:
+            raise ValueError("No funny business allowed")
+        return search
 
 
 @app.get("/", status_code=200)
-def root():
-    return {"message": "welcome to rent a Room"}
+def root(
+    app_cookies: Annotated[AppCookies, Cookie()],
+    app_headers: Annotated[AppHeaders, Header()],
+):
+    greetings = {
+        "en": "Welcome to Rent a Room",
+        "es": "Bienvenido a Rent a Room",
+        "fr": "Bienvenue à Rent a Room",
+    }
 
-@app.get("/rooms", status_code=status.HTTP_200_OK)
-def get_rooms():
-    return [apartments, house, studio]
+    greeting = greetings.get(app_cookies.language)
 
-def do_something():
-    print('Random dtuff')
-    print('do something')
+    return {"message": greeting, "user_agent": app_headers.user_agent}
 
-@app.get('/rooms/{room_id}', status_code=status.HTTP_200_OK)
+
+@app.get(
+    "/rooms",
+    status_code=status.HTTP_200_OK,
+    tags=["rooms"],
+    summary="List all available rooms",
+    description="Return all rooms. Supports filtering by price and search terms",
+    response_description="A list of rooms matching teh filter criteria",
+)
+def get_rooms(params: Annotated[RoomQueryParams, Query()]):
+    results = [apartments, house, studio]
+
+    if params.max_price:
+        results = [
+            room for room in results if room["price_per_night"] <= params.max_price
+        ]
+
+    if params.search:
+        results = [room for room in results if params.search in room["name"].lower()]
+
+    return results
+
+
+@app.get(
+    "/rooms/mansions",
+    status_code=status.HTTP_200_OK,
+    tags=["rooms"],
+    deprecated=True,
+)
+def get_mansions(params: Annotated[RoomQueryParams, Query()]):
+    results = [house]
+
+    if params.max_price:
+        results = [
+            room for room in results if room["price_per_night"] <= params.max_price
+        ]
+
+    if params.search:
+        results = [room for room in results if params.search in room["name"].lower()]
+
+    return results
+
+
+@app.get("/rooms/{room_id}", status_code=status.HTTP_200_OK, tags=["rooms"])
 def get_room(room_id: int):
     for room in [apartments, house, studio]:
-        if room['id'] == room_id:
-            do_something()
+        if room["id"] == room_id:
             return room
 
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found")
 
+
+@app.get("/preferences", status_code=status.HTTP_200_OK, tags=["preferences"])
+def set_preferences(response: Response):
+    app_cookies = AppCookies()
+
+    response.set_cookie(key="theme", value=app_cookies.theme)
+    response.set_cookie(key="language", value=app_cookies.language)
+    return {"message": "Preferences updated"}
